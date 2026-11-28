@@ -3,7 +3,7 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
-## Não publicado
+## v0.2.0
 
 ### Novo projeto Laravel
 
