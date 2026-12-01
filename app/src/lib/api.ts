@@ -31,7 +31,7 @@ export interface AppInfo {
 
 export type ProjectKind = "laravel" | "php" | "node";
 
-export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "diagnostics" | "about";
+export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "mcp" | "diagnostics" | "about";
 
 /** `false` quando a interface roda num navegador comum (`npm run dev`). */
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -59,7 +59,7 @@ export let mockConfig: AppConfig = {
 
 const mock = {
   getConfig: async () => ({ ...mockConfig }),
-  saveConfig: async (config: AppConfig) => (mockConfig = { ...config }),
+  saveConfig: async (patch: Partial<AppConfig>) => (mockConfig = { ...mockConfig, ...patch }),
   appInfo: async (): Promise<AppInfo> => ({
     version: "0.1.0",
     data_dir: "C:\\Users\\voce\\AppData\\Local\\Larafim",
@@ -78,7 +78,7 @@ const mock = {
 export const api = inTauri
   ? {
       getConfig: () => invoke<AppConfig>("get_config"),
-      saveConfig: (config: AppConfig) => invoke<AppConfig>("save_config", { config }),
+      saveConfig: (patch: Partial<AppConfig>) => invoke<AppConfig>("patch_config", { patch }),
       appInfo: () => invoke<AppInfo>("app_info"),
       openDataDir: () => invoke<void>("open_data_dir"),
       openFolder: (path: string) => invoke<void>("open_folder", { path }),
