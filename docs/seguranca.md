@@ -80,6 +80,10 @@ Código: [`envfile.rs`](../crates/larafim-core/src/envfile.rs).
   valor tiver aspas simples, vai entre aspas duplas com `\`, `"` e `$` escapados. `${APP_KEY}` não é
   expandido e uma `\` no fim não quebra o arquivo.
 - Antes da primeira mudança, o `.env` original vai para `.env.larafim.bak` (**Desfazer**).
+- No Windows, o núcleo abre cada componente do caminho em relação ao handle do diretório
+  anterior e mantém os diretórios abertos durante a operação. A edição recusa links e
+  junctions no caminho, recusa arquivos com mais de um hard link e cria a cópia somente
+  se o nome estiver livre. A restauração lê e exclui a cópia pelo mesmo handle.
 - O Redis guarda os valores anteriores das chaves que altera no projeto, cifrados com DPAPI. Ao
   restaurar, o Larafim valida as chaves e os valores de uma linha e mantém a sintaxe original,
   inclusive referências a outras variáveis. A senha fica mascarada na prévia.
@@ -194,6 +198,18 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   pasta do usuário por `%USERPROFILE%` (com `\`, `/` e `\\`, sem diferenciar maiúsculas) e o nome de
   usuário por `<usuário>` antes de ir para a área de transferência. A pessoa vê o texto antes de copiar
   e é ela quem cola onde quiser. Nomes de projetos e pastas fora do perfil continuam no texto.
+
+### MCP local
+
+O cliente de IA executa `larafim-mcp.exe` e usa a entrada e saída do processo. O servidor disponibiliza
+`projects_list` em modo de leitura e valida os argumentos antes de acessar os arquivos. A ferramenta
+retorna caminhos e metadados dos projetos consultados. A seção MCP das Configurações gera o link do VS
+Code com um esquema fixo e inclui apenas a configuração local do executável e `LARAFIM_HOME` quando
+definida explicitamente. O VS Code apresenta a configuração para revisão.
+
+Ao editar uma conexão de banco pelo MCP, a senha salva fica vinculada ao mesmo tipo, endereço, porta
+e usuário. Use a interface para mudar esses campos em uma conexão com senha, cadastrar uma senha ou
+escolher a pasta dos executáveis do cliente de banco.
 
 ## Testes
 
