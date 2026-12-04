@@ -62,8 +62,14 @@ fn config_change(
     Ok(next)
 }
 
+/// Mudanças com efeito fora das preferências pedem prévia: domínio e hosts,
+/// início com o Windows, quais pastas o Larafim varre e as atualizações de
+/// segurança do próprio app.
 fn requires_config_confirmation(before: &AppConfig, after: &AppConfig) -> bool {
-    before.tld != after.tld || before.start_with_windows != after.start_with_windows
+    before.tld != after.tld
+        || before.start_with_windows != after.start_with_windows
+        || before.roots != after.roots
+        || before.check_updates != after.check_updates
 }
 
 fn config_effect(before: &AppConfig, after: &AppConfig) -> Value {
@@ -350,7 +356,7 @@ pub(super) fn register(tools: &mut super::Tools) {
     tools.add(
         "config_set",
         "Alterar configurações",
-        "Atualiza as preferências informadas. Domínio e inicialização exigem confirmação.",
+        "Atualiza as preferências informadas. Domínio, inicialização, pastas de projetos e verificação de atualizações exigem confirmação.",
         false,
         config_set,
     );
@@ -476,5 +482,21 @@ mod tests {
         assert_eq!(next.tld, "teste");
         assert!(requires_config_confirmation(&current, &next));
         assert!(!public_config(&next).to_string().contains("fixture"));
+    }
+
+    // A IA não desliga as atualizações nem troca as pastas varridas sem prévia,
+    // e o canal do MCP nem aparece no patch.
+    #[test]
+    fn updates_and_roots_need_confirmation_and_mcp_is_not_patchable() {
+        let current = AppConfig::default();
+        for patch in [
+            json!({ "check_updates": !current.check_updates }),
+            json!({ "roots": [r"C:\"] }),
+        ] {
+            let patch = serde_json::from_value(patch).unwrap();
+            let next = config_change(&patch, &current).unwrap();
+            assert!(requires_config_confirmation(&current, &next));
+        }
+        assert!(serde_json::from_value::<commands::ConfigPatch>(json!({ "mcp_enabled": false })).is_err());
     }
 }

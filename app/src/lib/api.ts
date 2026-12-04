@@ -16,6 +16,8 @@ export interface AppConfig {
   start_with_windows: boolean;
   keep_in_tray: boolean;
   check_updates: boolean;
+  /** Canal do MCP ligado (muda só por `mcpApi.setEnabled`). */
+  mcp_enabled: boolean;
   debug_log: boolean;
   onboarding_done: boolean;
   default_php?: string | null;
@@ -53,6 +55,7 @@ export let mockConfig: AppConfig = {
   start_with_windows: false,
   keep_in_tray: true,
   check_updates: true,
+  mcp_enabled: false,
   debug_log: false,
   onboarding_done: false,
 };

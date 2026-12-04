@@ -15,12 +15,12 @@ mod workers;
 pub(crate) use confirmations::ConfirmationState;
 pub(crate) use tasks::TaskState;
 
-use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, Mutex}};
 
 use larafim_mcp::{Feature, NoArgs, ToolError, ToolResult, ToolSpec, schemars::JsonSchema};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 type Call = Pin<Box<dyn Future<Output = ToolResult> + Send>>;
 type Handler = Box<dyn Fn(AppHandle, Map<String, Value>) -> Call + Send + Sync>;
@@ -94,15 +94,97 @@ impl Bridge {
     }
 }
 
+/// Estado do canal local, para Configurações › MCP e o rodapé da janela.
+#[derive(Default)]
+pub(crate) struct McpRuntime(Mutex<Runtime>);
+
+#[derive(Default)]
+struct Runtime {
+    server: Option<tauri::async_runtime::JoinHandle<()>>,
+    error: Option<String>,
+    active_calls: usize,
+    /// Segundos desde 1970 da última chamada de ferramenta.
+    last_call: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct McpStatus {
+    enabled: bool,
+    listening: bool,
+    active_calls: usize,
+    running_tasks: usize,
+    last_call: Option<u64>,
+    error: Option<String>,
+}
+
+fn with_runtime<T>(app: &AppHandle, change: impl FnOnce(&mut Runtime) -> T) -> T {
+    let state = app.state::<McpRuntime>();
+    let mut runtime = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    change(&mut runtime)
+}
+
+fn enabled(app: &AppHandle) -> bool {
+    app.state::<crate::AppState>().config.lock().is_ok_and(|config| config.mcp_enabled)
+}
+
+fn status(app: &AppHandle) -> McpStatus {
+    let enabled = enabled(app);
+    let running_tasks = tasks::running_ids(app).map(|ids| ids.len()).unwrap_or(0);
+    with_runtime(app, |runtime| McpStatus {
+        enabled,
+        listening: runtime.server.is_some(),
+        active_calls: runtime.active_calls,
+        running_tasks,
+        last_call: runtime.last_call,
+        error: runtime.error.clone(),
+    })
+}
+
+pub(super) fn emit_status(app: &AppHandle) {
+    let _ = app.emit("mcp:status", status(app));
+}
+
+/// Conta a chamada enquanto ela roda, para o rodapé mostrar atividade.
+struct CallGuard(AppHandle);
+
+impl CallGuard {
+    fn new(app: &AppHandle) -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .ok();
+        with_runtime(app, |runtime| {
+            runtime.active_calls += 1;
+            runtime.last_call = now;
+        });
+        emit_status(app);
+        Self(app.clone())
+    }
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        with_runtime(&self.0, |runtime| runtime.active_calls = runtime.active_calls.saturating_sub(1));
+        emit_status(&self.0);
+    }
+}
+
+/// Ao iniciar o app, abre o canal só se a pessoa ligou o MCP.
 pub(crate) fn start(app: &AppHandle) {
-    let state = app.state::<crate::AppState>();
-    let root = state.paths.root().to_owned();
+    if enabled(app) {
+        open_channel(app);
+    }
+}
+
+fn open_channel(app: &AppHandle) {
+    let root = app.state::<crate::AppState>().paths.root().to_owned();
     let tools = Arc::clone(&app.state::<Bridge>().0);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let handler_app = app.clone();
+    let task_app = app.clone();
+    let server = tauri::async_runtime::spawn(async move {
         let result = larafim_mcp::pipe::serve(&root, move |request| {
             let tools = Arc::clone(&tools);
-            let app = app.clone();
+            let app = handler_app.clone();
             async move {
                 match request {
                     larafim_mcp::pipe::Request::List => output(tools.specifications().map(|spec| {
@@ -111,7 +193,10 @@ pub(crate) fn start(app: &AppHandle) {
                         spec
                     }).collect::<Vec<_>>()),
                     larafim_mcp::pipe::Request::Call { name, args } => match tools.0.get(name.as_str()) {
-                        Some(tool) => (tool.invoke)(app, args).await,
+                        Some(tool) => {
+                            let _guard = CallGuard::new(&app);
+                            (tool.invoke)(app.clone(), args).await
+                        }
                         None => Err(ToolError::new("unknown_tool", "Ferramenta MCP desconhecida.")),
                     },
                 }
@@ -119,8 +204,64 @@ pub(crate) fn start(app: &AppHandle) {
         }).await;
         if let Err(error) = result {
             tracing::warn!("canal do MCP indisponível: {error}");
+            with_runtime(&task_app, |runtime| {
+                runtime.server = None;
+                runtime.error = Some(larafim_core::t!("Não foi possível abrir o canal do MCP: {e}", e = error.to_string()));
+            });
+            emit_status(&task_app);
         }
     });
+    with_runtime(app, |runtime| {
+        if let Some(old) = runtime.server.replace(server) {
+            old.abort();
+        }
+        runtime.error = None;
+    });
+}
+
+fn close_channel(app: &AppHandle) {
+    let server = with_runtime(app, |runtime| {
+        runtime.error = None;
+        runtime.server.take()
+    });
+    if let Some(server) = server {
+        server.abort();
+    }
+    // Prévias pendentes deixam de valer: ao religar, a IA gera outras.
+    confirmations::clear(app);
+}
+
+#[tauri::command]
+pub(crate) fn mcp_status(app: AppHandle) -> McpStatus {
+    status(&app)
+}
+
+/// Liga ou desliga o canal e grava a escolha. Só a interface chama: o MCP
+/// não tem ferramenta para isso.
+#[tauri::command]
+pub(crate) fn mcp_set_enabled(app: AppHandle, enabled: bool) -> Result<McpStatus, String> {
+    let state = app.state::<crate::AppState>();
+    let mut current = state.config.lock().map_err(|e| e.to_string())?;
+    if current.mcp_enabled != enabled {
+        let mut next = current.clone();
+        next.mcp_enabled = enabled;
+        let (previous, config) = crate::commands::persist_config(&state, &mut current, next)?;
+        drop(current);
+        crate::commands::notify_config(&app, &previous, &config);
+    } else {
+        drop(current);
+    }
+    if enabled {
+        if with_runtime(&app, |runtime| runtime.server.is_none()) {
+            open_channel(&app);
+        }
+    } else {
+        close_channel(&app);
+    }
+    tracing::info!(enabled, "canal do MCP alterado");
+    let status = status(&app);
+    let _ = app.emit("mcp:status", &status);
+    Ok(status)
 }
 
 #[cfg(test)]

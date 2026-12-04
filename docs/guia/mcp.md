@@ -2,6 +2,12 @@
 
 Abra **Configurações › MCP** no Larafim para ver as ferramentas e preparar a conexão.
 
+O acesso vem **desligado**. Ligue **Permitir acesso por MCP** nessa tela antes de conectar o
+assistente; desligue quando não estiver usando. O rodapé da janela de Projetos mostra o estado
+(**MCP ligado**, **MCP desligado** ou quantas chamadas e tarefas do assistente estão em andamento) e
+abre essa tela com um clique. Desligar não interrompe tarefas que já começaram, como uma instalação
+ou a criação de um projeto: elas terminam normalmente.
+
 - No VS Code, selecione **Adicionar ao VS Code**. Revise a configuração no editor e confirme a instalação.
 - Em outro cliente que aceita `mcpServers`, copie o JSON mostrado na tela e adicione o servidor `larafim` à configuração do cliente. Se o cliente usar outro formato, use o mesmo caminho de `command` e as variáveis de `env`, quando presentes.
 
@@ -13,7 +19,7 @@ Mantenha o Larafim aberto ou na bandeja para consultar o estado e executar as fe
 
 Quando uma ferramenta pedir uma prévia, revise o efeito antes de aplicar usando o token retornado. Use `ui_handoff` para abrir uma tela do Larafim. Conecte apenas clientes que você autoriza a consultar os projetos e controlar o ambiente local.
 
-- Para alterar o domínio local ou a inicialização com o Windows, use `config_preview` e aplique a mesma alteração com `config_set` e o token.
+- Para alterar o domínio local, a inicialização com o Windows, as pastas de projetos ou a verificação de atualizações, use `config_preview` e aplique a mesma alteração com `config_set` e o token.
 - Para configurar HTTPS e a porta, use `https_configure`. `https_trust_request` abre a tela de Rede para você escolher o que fazer com o certificado. `hosts_fix` abre a tela de Projetos, onde você pode solicitar a correção do arquivo `hosts` e responder ao aviso do Windows.
 - Para restaurar a cópia original do `.env`, use `project_env_undo_preview`. Depois de revisar, envie o token para `project_env_undo`. Se o arquivo ou a cópia mudar entre a prévia e a confirmação, gere uma nova prévia.
 - Para vincular ou desvincular o Mailpit, use `project_mail_preview` e `project_mail_apply` com o mesmo `kind`: `mailpit` para vincular ou `none` para desvincular. Desvincular preserva o `.env` e o serviço compartilhado.

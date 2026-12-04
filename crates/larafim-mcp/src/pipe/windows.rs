@@ -1,9 +1,11 @@
 use std::{
     ffi::c_void,
     future::Future,
-    hash::{DefaultHasher, Hash, Hasher},
     io::{self, ErrorKind},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::Path,
     ptr::null_mut,
     sync::Arc,
@@ -80,9 +82,17 @@ fn user_sid(process: HANDLE) -> io::Result<String> {
 
 fn pipe_name(root: &Path, sid: &str) -> io::Result<String> {
     // Separar instalações e ambientes de desenvolvimento sem publicar o caminho.
-    let mut hash = DefaultHasher::new();
-    std::fs::canonicalize(root)?.hash(&mut hash);
-    Ok(format!(r"\\.\pipe\larafim-mcp-v1-{sid}-{:016x}", hash.finish()))
+    // FNV-1a, e não o `DefaultHasher`: o app e o `larafim-mcp.exe` precisam
+    // chegar ao mesmo nome, e o algoritmo do `DefaultHasher` pode mudar entre
+    // versões do Rust.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for unit in std::fs::canonicalize(root)?.as_os_str().encode_wide() {
+        for byte in unit.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Ok(format!(r"\\.\pipe\larafim-mcp-v1-{sid}-{hash:016x}"))
 }
 
 fn listener(name: &str, sid: &str, first: bool) -> io::Result<NamedPipeServer> {
@@ -191,12 +201,15 @@ where
         // Um cliente que desiste antes do aceite (ERROR_NO_DATA) não pode
         // derrubar o canal: descarta a instância e espera o próximo.
         let accepted = next.connect().await;
-        let fresh = match listener(&name, &sid, false) {
-            Ok(fresh) => fresh,
-            Err(error) => {
-                tracing::warn!("não foi possível recriar o canal do MCP: {error}");
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                continue;
+        // Sem a próxima instância, a conexão aceita ficaria sem resposta e o
+        // laço voltaria a "aceitar" a mesma instância: insiste até recriar.
+        let fresh = loop {
+            match listener(&name, &sid, false) {
+                Ok(fresh) => break fresh,
+                Err(error) => {
+                    tracing::warn!("não foi possível recriar o canal do MCP: {error}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
             }
         };
         let mut pipe = std::mem::replace(&mut next, fresh);

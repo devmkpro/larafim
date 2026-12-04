@@ -40,6 +40,13 @@ pub(super) fn preview(
     Ok(json!({ "confirmation_token": token, "expires_in_seconds": VALID_FOR.as_secs(), "effect": effect }))
 }
 
+/// Descarta todas as prévias pendentes (o canal foi desligado).
+pub(super) fn clear(app: &AppHandle) {
+    if let Ok(mut previews) = app.state::<ConfirmationState>().0.lock() {
+        previews.clear();
+    }
+}
+
 pub(super) fn consume(
     app: &AppHandle, token: &str, action: &str, target: &str, snapshot: &impl Serialize,
 ) -> Result<(), ToolError> {

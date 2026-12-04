@@ -456,6 +456,45 @@ mod tests {
         assert_eq!(read_backup(project.path()).unwrap().as_deref(), Some(ENV.as_bytes()));
     }
 
+    // Pastas de projetos atrás de junção (outro disco) são comuns: a edição
+    // segue valendo, e o arquivo gravado é o da pasta real.
+    #[cfg(windows)]
+    #[test]
+    fn project_behind_a_junction_can_be_edited() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(env_path(&real), ENV).unwrap();
+        let link = temp.path().join("link");
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"]).arg(&link).arg(&real)
+            .stdout(std::process::Stdio::null())
+            .status().unwrap().success();
+        assert!(created);
+
+        let changes = [EnvChange::set("DB_CONNECTION", "mariadb")];
+        assert!(!preview(&link, &changes).unwrap().is_empty());
+        write(&link, &changes).unwrap();
+        assert_eq!(get(&std::fs::read_to_string(env_path(&real)).unwrap(), "DB_CONNECTION").as_deref(), Some("mariadb"));
+        assert!(has_backup(&link));
+        undo(&link).unwrap();
+        assert_eq!(std::fs::read_to_string(env_path(&real)).unwrap(), ENV);
+    }
+
+    // O .env em si continua recusando link: gravar seguiria para fora do projeto.
+    #[cfg(windows)]
+    #[test]
+    fn env_that_is_a_junction_target_outside_is_refused() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"]).arg(env_path(project.path())).arg(other.path())
+            .stdout(std::process::Stdio::null())
+            .status().unwrap().success();
+        assert!(created);
+        assert!(write(project.path(), &[EnvChange::set("APP_NAME", "x")]).is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     fn env_target_and_its_ancestor_stay_open_during_confirmation() {

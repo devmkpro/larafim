@@ -102,6 +102,7 @@ pub fn run() {
         .manage(mcp_bridge::Bridge::new())
         .manage(mcp_bridge::TaskState::default())
         .manage(mcp_bridge::ConfirmationState::default())
+        .manage(mcp_bridge::McpRuntime::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             service_info::service_info,
@@ -219,6 +220,8 @@ pub fn run() {
             diagnostics::diagnostics_report,
             mcp_settings::mcp_info,
             mcp_settings::mcp_open_vscode,
+            mcp_bridge::mcp_status,
+            mcp_bridge::mcp_set_enabled,
             services::suggest_own_port,
             services::own_start,
             services::own_stop,

@@ -21,8 +21,10 @@ pub fn get_config(state: State<'_, AppState>) -> CmdResult<AppConfig> {
 
 /// Grava a configuração e avisa todas as janelas (tema, domínio etc.).
 #[tauri::command]
-pub fn save_config(app: AppHandle, state: State<'_, AppState>, config: AppConfig) -> CmdResult<AppConfig> {
+pub fn save_config(app: AppHandle, state: State<'_, AppState>, mut config: AppConfig) -> CmdResult<AppConfig> {
     let mut current = state.config.lock().map_err(|e| e.to_string())?;
+    // O canal do MCP só muda por `mcp_set_enabled`, que liga e desliga o canal junto.
+    config.mcp_enabled = current.mcp_enabled;
     let (previous, config) = persist_config(&state, &mut current, config)?;
     drop(current);
     notify_config(&app, &previous, &config);

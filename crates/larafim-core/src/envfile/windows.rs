@@ -1,8 +1,8 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::windows::{
-    ffi::OsStrExt,
+    ffi::{OsStrExt, OsStringExt},
     fs::{MetadataExt, OpenOptionsExt},
     io::{AsRawHandle, FromRawHandle},
 };
@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::{
     Foundation::OBJECT_ATTRIBUTES,
     Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+        FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
         FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     },
 };
@@ -20,9 +20,10 @@ use windows_sys::Win32::{
     Foundation::{OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING},
     Storage::FileSystem::{
         DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
         FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_STANDARD_INFO,
         FILE_TRAVERSE, FileDispositionInfo, FileStandardInfo, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW,
         SYNCHRONIZE, SetFileInformationByHandle,
     },
     System::IO::IO_STATUS_BLOCK,
@@ -90,7 +91,33 @@ fn open_relative(
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
-struct ProjectDirectory(Vec<File>);
+/// Pasta do projeto, aberta pelo caminho real.
+///
+/// Junções e links simbólicos no caminho do projeto são comuns (pasta de
+/// projetos apontando para outro disco). O caminho é resolvido uma vez e a
+/// pasta fica aberta sem compartilhamento de exclusão: enquanto o handle
+/// existe, nem ela nem as pastas acima podem ser renomeadas ou trocadas. O
+/// `.env` e a cópia continuam abertos relativos a esse handle e recusam
+/// links (`OBJ_DONT_REPARSE`).
+struct ProjectDirectory(File);
+
+fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // SAFETY: buffer válido com o tamanho informado; o handle está aberto.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), buffer.len() as u32, 0)
+        } as usize;
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if length < buffer.len() {
+            buffer.truncate(length);
+            return Ok(PathBuf::from(OsString::from_wide(&buffer)));
+        }
+        buffer.resize(length + 1, 0);
+    }
+}
 
 impl ProjectDirectory {
     fn open(project: &Path) -> io::Result<Self> {
@@ -102,41 +129,31 @@ impl ProjectDirectory {
             prefix.kind(),
             Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)
         ) || components.next() != Some(Component::RootDir)
+            || components.any(|component| !matches!(component, Component::Normal(_)))
         {
             return Err(unsafe_path());
         }
-        let mut root = PathBuf::from(prefix.as_os_str());
-        root.push("\\");
-        let root = OpenOptions::new()
+        let real = std::fs::canonicalize(project)?;
+        let directory = OpenOptions::new()
             .access_mode(DIRECTORY_ACCESS)
             .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(root)?;
-        let metadata = root.metadata()?;
-        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&real)?;
+        if !directory.metadata()?.is_dir() {
             return Err(unsafe_path());
         }
-        let mut directories = vec![root];
-        // Mantém os diretórios abertos sem compartilhamento de exclusão enquanto modifica o arquivo.
-        for component in components {
-            let Component::Normal(name) = component else {
-                return Err(unsafe_path());
-            };
-            let next = open_relative(
-                directories.last().unwrap(),
-                name,
-                DIRECTORY_ACCESS,
-                FILE_OPEN,
-                FILE_DIRECTORY_FILE,
-            )?;
-            directories.push(next);
+        // Se uma pasta do caminho foi trocada entre a resolução e a abertura,
+        // o handle aponta para outro lugar: recusa.
+        let opened = final_path(&directory)?;
+        if !opened.as_os_str().eq_ignore_ascii_case(real.as_os_str()) {
+            return Err(unsafe_path());
         }
-        Ok(Self(directories))
+        Ok(Self(directory))
     }
 
     fn file(&self, name: &str, access: u32, disposition: u32) -> io::Result<File> {
         let file = open_relative(
-            self.0.last().unwrap(),
+            &self.0,
             OsStr::new(name),
             access | FILE_READ_ATTRIBUTES,
             disposition,

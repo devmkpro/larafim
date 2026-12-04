@@ -127,6 +127,7 @@ fn start(
 
     let task_id = id.clone();
     let job = tauri::async_runtime::spawn(job);
+    super::emit_status(&app);
     tauri::async_runtime::spawn(async move {
         let result = job.await.unwrap_or_else(|_| Err(unavailable()));
         let state = app.state::<TaskState>();
@@ -136,6 +137,7 @@ fn start(
             task.cancel = None;
             task.result = Some(result);
         }
+        super::emit_status(&app);
     });
     Ok(json!({ "task_id": id, "status": "running" }))
 }

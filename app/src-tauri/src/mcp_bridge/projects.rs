@@ -139,7 +139,7 @@ async fn project_save(app: AppHandle, args: SaveArgs) -> ToolResult {
         }) {
             return Err(ToolError::new(
                 "already_exists",
-                "Projeto j? cadastrado; use project_update",
+                "Projeto já cadastrado; use project_update",
             ));
         }
     }

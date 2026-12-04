@@ -1,7 +1,9 @@
 <script lang="ts">
   import { i18n, plural, t } from "../lib/i18n.svelte";
-  import { mcpApi, mcpConfigJson, readFeatures, type McpInfo } from "../lib/mcp";
+  import { mcpApi, mcpConfigJson, readFeatures, type McpInfo, type McpStatus } from "../lib/mcp";
+  import { onEvent } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
+  import Toggle from "../lib/Toggle.svelte";
   import { app } from "../lib/state.svelte";
   import SettingRow from "./SettingRow.svelte";
 
@@ -40,6 +42,27 @@
       current = false;
     };
   });
+
+  // Canal local: desligado por padrão, a pessoa liga aqui.
+  let channel = $state<McpStatus | null>(null);
+  let switching = $state(false);
+  $effect(() => {
+    mcpApi.status().then((s) => (channel = s)).catch(() => {});
+    return onEvent<McpStatus>("mcp:status", (s) => (channel = s));
+  });
+
+  async function setEnabled(on: boolean) {
+    error = null;
+    switching = true;
+    try {
+      channel = await mcpApi.setEnabled(on);
+      status = on ? t("MCP ligado.") : t("MCP desligado.");
+    } catch (e) {
+      error = t("Não deu para mudar o MCP: {e}", { e: String(e) });
+    } finally {
+      switching = false;
+    }
+  }
 
   const json = $derived(info ? mcpConfigJson(info) : null);
   const features = $derived(readFeatures(info?.features));
@@ -95,6 +118,25 @@
   <div class="infobar err" role="alert"><Glyph name="info" /><span>{error}</span></div>
 {/if}
 <p class="sr-status" role="status" aria-live="polite">{status}</p>
+
+{#if channel}
+  <SettingRow
+    icon="power"
+    title={t("Permitir acesso por MCP")}
+    description={channel.enabled
+      ? t("Assistentes de IA deste computador podem consultar e, com a sua confirmação no cliente, mudar projetos e serviços.")
+      : t("Desligado: nenhum assistente de IA alcança o Larafim. Só a lista de projetos salvos fica disponível.")}
+  >
+    <Toggle label={t("Permitir acesso por MCP")} checked={channel.enabled} disabled={switching} onchange={setEnabled} />
+  </SettingRow>
+  {#if channel.error}
+    <div class="infobar err" role="alert"><Glyph name="info" /><span>{channel.error}</span></div>
+  {:else if channel.enabled && channel.running_tasks}
+    <p class="caption note">
+      {plural(channel.running_tasks, "{n} tarefa pedida pelo assistente em andamento.", "{n} tarefas pedidas pelo assistente em andamento.")}
+    </p>
+  {/if}
+{/if}
 
 {#if loadError}
   <div class="infobar err" role="alert"><Glyph name="info" /><span>{loadError}</span></div>

@@ -2,7 +2,7 @@
 // ligar um assistente de IA a ele e quais ferramentas ele oferece. O link do
 // VS Code e a lista de ferramentas vêm do Rust (`mcp_info`).
 import { invoke } from "@tauri-apps/api/core";
-import { inTauri } from "./api";
+import { inTauri, mockEmit } from "./api";
 // Alias: o extrator de textos só reconhece a chamada direta com texto fixo;
 // aqui o texto vem dos dados de exemplo e as chaves já existem pelo Rust.
 import { t as tr } from "./i18n.svelte";
@@ -124,9 +124,44 @@ function mockCatalog(): McpFeature[] | null {
   }
 }
 
+/** Estado do canal local que o app abre para o `larafim-mcp`. */
+export interface McpStatus {
+  /** A pessoa ligou o MCP em Configurações. */
+  enabled: boolean;
+  /** O canal está aberto agora. */
+  listening: boolean;
+  /** Chamadas de ferramenta em andamento. */
+  active_calls: number;
+  /** Tarefas longas pedidas pelo assistente que ainda rodam. */
+  running_tasks: number;
+  /** Segundos desde 1970 da última chamada. */
+  last_call: number | null;
+  error: string | null;
+}
+
+// No navegador, `?mcp=on` mostra o canal ligado e com atividade.
+let mockStatus: McpStatus = {
+  enabled: mockMode === "on",
+  listening: mockMode === "on",
+  active_calls: 0,
+  running_tasks: mockMode === "on" ? 1 : 0,
+  last_call: mockMode === "on" ? Math.floor(Date.now() / 1000) - 42 : null,
+  error: null,
+};
+
 export const mcpApi = inTauri
   ? {
       info: () => invoke<McpInfo>("mcp_info"),
       openVscode: () => invoke<void>("mcp_open_vscode"),
+      status: () => invoke<McpStatus>("mcp_status"),
+      setEnabled: (enabled: boolean) => invoke<McpStatus>("mcp_set_enabled", { enabled }),
     }
-  : mock;
+  : {
+      ...mock,
+      status: async () => mockStatus,
+      setEnabled: async (enabled: boolean) => {
+        mockStatus = { ...mockStatus, enabled, listening: enabled, active_calls: 0 };
+        mockEmit("mcp:status", mockStatus);
+        return mockStatus;
+      },
+    };
